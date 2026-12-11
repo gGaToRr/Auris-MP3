@@ -20,24 +20,23 @@
 #include "ble/ble_gatt_svc.h"
 #include "log/auris_log.h"
 #include "player/player_ctrl.h"
+#include "storage/sd_storage.h"
 
 // Display
 #include "esp_lcd_panel_ops.h"
+#include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_ili9488.h"
 
 // Audio
 #include "driver/i2s_std.h"
-#include "esp_vfs_fat.h"
 
 #include "decoder_mp3.h"
 #include "player_status.h"
 #include "player_ui.h"
 
 static const char *TAG = "AURIS_MAIN";
-
-static wl_handle_t s_wl_handle = WL_INVALID_HANDLE;
 
 // ===========================================================================
 // BLE
@@ -105,7 +104,7 @@ static void on_sync(void)
 
     printf("\n=== AURIS — BLE Ready ===\n");
     printf("Advertising as \"AURIS\"\n");
-    printf("Commands: scan | conn <idx> | disc | list | notify <msg> | status\n");
+    printf("Commands: scan | conn <idx> | disc | list | notify <msg> | status | sd | rescan\n");
     printf("=========================\n\n");
 }
 
@@ -205,6 +204,25 @@ static void cmd_loop(void *param)
                 printf("  conn handle: %d\n", ble_connect_get_handle());
             printf("------------------\n");
 
+        } else if (strcmp(line, "sd") == 0) {
+            printf("\n--- Storage ---\n");
+            printf("  mount : %s\n", sd_storage_is_mounted()
+                   ? SD_STORAGE_MOUNT_POINT : "not mounted");
+            if (sd_storage_card())
+                sdmmc_card_print_info(stdout, sd_storage_card());
+            printf("  tracks: %d\n", player_ctrl_track_count());
+            printf("---------------\n");
+
+        } else if (strcmp(line, "rescan") == 0) {
+            if (!sd_storage_is_mounted() && sd_storage_mount() != ESP_OK) {
+                printf("[scan] no SD card mounted\n");
+                continue;
+            }
+            player_ctrl_scan_tracks();
+            printf("[scan] %d track(s), current: %s\n",
+                   player_ctrl_track_count(),
+                   player_ctrl_current_path() ? player_ctrl_current_path() : "none");
+
         } else if (line[0] != '\0') {
             printf("unknown command: %s\n", line);
         }
@@ -238,22 +256,6 @@ static void cmd_loop(void *param)
 #define AUDIO_TASK_STACK_SIZE (36 * 1024)
 
 static i2s_chan_handle_t tx_handle = NULL;
-
-void mount_virtual_storage(void)
-{
-    const esp_vfs_fat_mount_config_t mount_config = {
-        .max_files = 4,
-        .format_if_mount_failed = false,
-        .allocation_unit_size = CONFIG_WL_SECTOR_SIZE};
-
-    esp_err_t err = esp_vfs_fat_spiflash_mount_rw_wl("/sdcard", "storage", &mount_config, &s_wl_handle);
-    if (err != ESP_OK)
-    {
-        ESP_LOGE("STORAGE", "Failed to mount FATFS (0x%x)", err);
-        return;
-    }
-    ESP_LOGI("STORAGE", "Virtual storage mounted at /sdcard");
-}
 
 void display_task(void *pvParameters)
 {
@@ -680,8 +682,9 @@ void app_main(void)
         nvs_flash_init();
     }
 
-    // 2. Storage (needed by log daemon)
-    mount_virtual_storage();
+    // 2. Storage (needed by log daemon; failure is non-fatal)
+    if (sd_storage_mount() != ESP_OK)
+        ESP_LOGW(TAG, "No SD card — playback and file logging unavailable");
 
     // 3. Log daemon (earliest possible — everything after this is logged)
     auris_log_init();
