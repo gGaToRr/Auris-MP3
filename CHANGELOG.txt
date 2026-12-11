@@ -1,6 +1,18 @@
 AURIS-MP3 — Changelog
 =====================
 
+## v0.3.0 — 2026-12-10
+
+### Storage — real microSD card
+- microSD over a dedicated SPI3 bus: CS GPIO4, SCK GPIO40, MOSI GPIO38, MISO GPIO39
+- Mounted at /sdcard, replacing the FAT image built into SPI flash
+- Missing or unreadable card is non-fatal; UI and BLE still boot
+- Never formats automatically; card must be FAT32 (exFAT unsupported)
+- Serial console commands: `sd` (card info) and `rescan` (track rescan)
+- Wiring guide: auris/docs/hardware/sd-card.md
+
+---
+
 ## v0.2.0 — 2026-11-13
 
 ### BLE protocol — bidirectional status push

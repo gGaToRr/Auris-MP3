@@ -544,6 +544,60 @@ UI a 480x320 coordinate space without any software image rotation.
 
 ---
 
+## Change 16 — Real microSD storage replaced the in-flash FAT image
+
+### Context
+Sprint 2 mounted a FAT image built into SPI flash at `/sdcard`, so changing the
+music required rebuilding and reflashing the whole firmware. The board design
+calls for a real microSD card module, which needs wiring and a separate SPI bus.
+
+### Hardware
+- Generic SPI microSD module on the ESP32-S3 DevKitC-1.
+- Dedicated SPI3 bus: CS GPIO4, SCK GPIO40, MOSI GPIO38, MISO GPIO39.
+- Wiring and pin rationale: [../hardware/sd-card.md](../hardware/sd-card.md).
+
+### Files changed
+- [../../main/storage/sd_storage.c](../../main/storage/sd_storage.c)
+- [../../main/storage/sd_storage.h](../../main/storage/sd_storage.h)
+- [../../main/auris.c](../../main/auris.c)
+- [../../main/CMakeLists.txt](../../main/CMakeLists.txt)
+- [../hardware/sd-card.md](../hardware/sd-card.md)
+
+### What changed
+- Added `sd_storage_mount()` / `sd_storage_unmount()` using
+  `esp_vfs_fat_sdspi_mount()` on SPI3 at `/sdcard`.
+- Removed `mount_virtual_storage()` and the `esp_vfs_fat_spiflash_mount_rw_wl()`
+  call, plus the `fatfs_create_spiflash_image()` build step. The player and log
+  daemon needed no path changes.
+- Added `esp_driver_sdspi` and `sdmmc` component requirements.
+- A missing or unreadable card is logged as a warning and is non-fatal.
+- `format_if_mount_failed` is explicitly false: the card holds user music.
+- Added serial commands `sd` (card info and track count) and `rescan`.
+- Added the explicit `driver/gpio.h` include that `auris.c` had been getting
+  transitively through `esp_vfs_fat.h`.
+
+### Why this mattered
+The card is now removable, so tracks can be changed without a toolchain. A
+separate SPI bus avoids the shared-bus contention that would otherwise show up
+as display glitches or failed SD transactions during playback. Keeping the
+mount non-fatal preserves the display and BLE paths even when the card is
+missing, which is the normal state during bring-up.
+
+### Verification
+- `idf.py build` completes cleanly: application image 0x9A6E0 bytes, 70% of the
+  2 MB app partition free.
+- Not yet verified on hardware: card detection and playback from the card need a
+  boot log showing the `SD_STORAGE` mount message and `sdmmc_card_print_info()`
+  output.
+
+### Agile traceability
+- Epic: Hardware audio output / Storage
+- Story: Play music from a removable card
+- Acceptance: the card mounts at `/sdcard`, tracks on it play, and removing the
+  card leaves the UI and BLE running
+
+---
+
 ## Overall status
 
 ### Done
@@ -558,7 +612,8 @@ UI a 480x320 coordinate space without any software image rotation.
 - Pixel console font with unambiguous `0` / `O` / `D`
 - Correct VBR bitrate and duration reporting
 - Decode path validated against ffmpeg off-target
-- Build produces one merged 16 MB image (85% of the app partition free)
+- Real microSD storage mounted at `/sdcard` over a dedicated SPI3 bus
+- Build produces one merged 16 MB image (70% of the app partition free)
 
 ### In progress
 - Hardware audio bring-up on a real ESP32-S3 with a PCM5102A and earbuds. The
